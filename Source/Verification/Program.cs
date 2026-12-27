@@ -171,8 +171,8 @@ static class Checks
         Check(host.UiExtensions.Count == (french ? 1 : 0), "French crop display names register only in French");
         var ui = new UiHost();
         var registrations = host.RegisterUi((extension, folder, texts) => ui.Register(extension, folder, texts));
-        string[] expected = ["Plant sauvage de l�gumes verts", "Plant sauvage de cactus",
-            "Plant sauvage de riz des marais", "Plant sauvage de bl�", "Plant sauvage de chanvre", "Plant sauvage de coton"];
+        string[] expected = ["Plant sauvage de légumes verts", "Plant sauvage de cactus",
+            "Plant sauvage de riz des marais", "Plant sauvage de blé", "Plant sauvage de chanvre", "Plant sauvage de coton"];
         for (int i = 0; i < expected.Length; i++)
         {
             string id = $"{i + 110}-WildCrops.mod";
