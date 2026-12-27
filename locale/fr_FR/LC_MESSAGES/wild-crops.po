@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Language: fr_FR\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Enabled"
+msgstr "Activ�"
+
+msgid "Patch density (%)"
+msgstr "Densit� des bosquets (%)"
+
+msgid "Regrow days"
+msgstr "Jours de repousse"
+
+msgid "Spawn radius"
+msgstr "Rayon d'apparition"
+
+msgid "First discovery hint"
+msgstr "Conseil � la premi�re d�couverte"
+
+msgid "Wild crops: search a plant to collect its harvest. Crops regrow after {1} days."
+msgstr "Cultures sauvages. Fouillez une plante pour la r�colter. Les cultures repoussent apr�s {1} jours."
+
+msgid "Wild Crops: nearby test thicket"
+msgstr "Cultures sauvages � Faire appara�tre un bosquet de test"
+
+msgid "A test thicket was requested at the camera target."
+msgstr "Un bosquet de test a �t� demand� au point vis� par la cam�ra."

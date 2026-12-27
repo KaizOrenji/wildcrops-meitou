@@ -1,0 +1,11 @@
+{
+  "id": "local.wildcrops.meitou",
+  "apiVersion": 2,
+  "version": "0.2.3",
+  "gameVersion": "=0.25.0",
+  "assemblies": [
+    "WildCrops.Meitou.dll"
+  ],
+  "entry": "KenshiPorts.WildCrops.WildCrops"
+}
+
