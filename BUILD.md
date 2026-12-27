@@ -1,11 +1,11 @@
-# Building this independent port
+# Build this standalone edition
 
-Requires .NET 11 SDK and a local extraction of [MeitouClient 0.53.0](https://github.com/VlcekM/MeitouClient/releases/tag/v0.53.0). Run from this directory (PowerShell):
+Requires .NET 11 SDK and a local extraction of official [MeitouClient 0.53.0](https://github.com/VlcekM/MeitouClient/releases/tag/v0.53.0). Run from this directory (PowerShell):
 
 ```powershell
 $meitou = 'C:\path\to\Meitou-0.53.0-win-x64'
 dotnet build Source/Sources/WildCrops.csproj -c Release "-p:GameDir=$meitou" "-p:ReferenceDir=$meitou" -p:DebugType=None -p:DebugSymbols=false "-p:PathMap=$PWD=/src"
-dotnet run --project Source/GenerateEmptyFcs/GenerateEmptyFcs.csproj -c Release "-p:GameDir=$meitou" -- WildCrops-Meitou.mod WildCrops.mod Workshop-description.txt
+dotnet run --project Source/GenerateStandaloneFcs/GenerateStandaloneFcs.csproj -c Release "-p:GameDir=$meitou" -- WildCrops-Meitou.mod Workshop-description.txt
 ```
 
-Package the generated code-only FCS, compiled WildCrops.Meitou.dll, meitou.json, own locale, README, provenance and source. Do not copy any original files, upstream DLLs, RE_Kenshi.json, game files or Meitou libraries. The original data remains a Workshop dependency. Test harness sources require the user's own original mod on disk and a local Meitou 0.53 runtime; WildCrops optionally exercises the user's own original vanilla data, not distributed.
+Package the generated WildCrops-Meitou.mod, compiled WildCrops.Meitou.dll, meitou.json, own locale, README, provenance and source. No original mod files, RE_Kenshi, vanilla game assets or Meitou libraries must be copied. Standalone FCS references only installed vanilla assets. No old Workshop identity metadata is shipped. The verification harness takes runtime folder, standalone mod folder, mode (`en`, `fr`, `missing`, `sidecar` or `perf`) and the user's own Kenshi `data` directory. It does not need the original Wild Crops mod.

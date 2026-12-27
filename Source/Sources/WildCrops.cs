@@ -21,23 +21,16 @@ public sealed class WildCrops : IMod
 {
     public void Initialize(ModContext context)
     {
-        // FCS dependencies may be omitted or altered by the editor; fail closed before mutating data or registering systems.
+        // Standalone native records are independently authored; crop items are built-in Kenshi data.
         for (int i=0;i<WildSystem.Items.Length;i++)
         {
-            string plant=$"{110+i}-WildCrops.mod";
-            if(context.Data.Find(plant) is not { Type: FcsRecordType.Building })
-                throw new InvalidDataException($"Original WildCrops.mod is required and must be loaded first; missing building {plant}.");
+            string plant=WildSystem.Buildings[i];
+            if(context.Data.Find(plant) is not { Type: FcsRecordType.Building } building || !building.GetBool("has inventory"))
+                throw new InvalidDataException($"Wild Crops standalone package has missing building {plant}.");
+            if(context.Data.Find(plant+"_visual") is not { Type: FcsRecordType.BuildingPart })
+                throw new InvalidDataException($"Wild Crops standalone package has missing visual {plant}_visual.");
             if(context.Data.Find(WildSystem.Items[i]) is not { Type: FcsRecordType.Item })
-                throw new InvalidDataException($"Wild Crops requires the original crop item {WildSystem.Items[i]}.");
-        }
-        // The original wheat container is 6x4 while vanilla wheat needs 5x5. Expand only this record in memory; no original data is shipped.
-        if (context.Data.Find("113-WildCrops.mod") is { Type: FcsRecordType.Building } wheat)
-        {
-            var patch=new FcsFile();
-            var record=new FcsRecord{StringId=wheat.StringId,Type=(int)wheat.Type,Flags=1};
-            record.Ints["storage size height"]=Math.Max(10,wheat.GetInt("storage size height"));
-            record.Ints["storage size width"]=Math.Max(10,wheat.GetInt("storage size width"));
-            patch.Records.Add(record);context.Data.Apply(patch,"WildCrops-Meitou storage compatibility");
+                throw new InvalidDataException($"Wild Crops requires built-in crop item {WildSystem.Items[i]}.");
         }
         var settings = WildSettings.Read(Path.Combine(context.Folder, "WildCrops.ini"));
         context.AddTranslations("wild-crops");
@@ -46,7 +39,7 @@ public sealed class WildCrops : IMod
             context.AddUi(new FrenchCropText());
         context.AddSystem("wild-crops", _ => new WildSystem(context.Data, context.Population, settings, context.Tr), SystemAnchor.End);
         context.AddDebugCommand("Wild Crops: nearby test thicket", c => { c.Enqueue(new ForceThicket(c.Target) { Tick = c.Tick }); return context.Tr("A test thicket was requested at the camera target."); });
-        context.Log("Wild Crops: original six plant/container records, stable terrain cells, crop loot and saved regrowth enabled.");
+        context.Log("Wild Crops: standalone six plant/container records, stable terrain cells, crop loot and saved regrowth enabled.");
     }
 }
 
@@ -85,6 +78,7 @@ public sealed class PlantState
 
 public sealed class WildSystem(GameDatabase data, PopulationData population, WildSettings settings, Func<string, string>? translate = null) : ITickSystem, IModSaveData, IStateHashed
 {
+    public static readonly string[] Buildings=["dot_wildcrop_greenfruit","dot_wildcrop_cactus","dot_wildcrop_rice","dot_wildcrop_wheat","dot_wildcrop_hemp","dot_wildcrop_cotton"];
     public static readonly string[] Items=["42309-changes_otto.mod","42304-changes_otto.mod","42307-changes_otto.mod","1913-gamedata.base","1965-gamedata.base","42178-rebirth.mod"];
     public const float Cell=1200;
     // Remove through the engine registry so its views and storage priorities stay in sync.
@@ -96,6 +90,13 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
     readonly Dictionary<string,int> _loose=new(StringComparer.Ordinal);
     readonly HashSet<string> _active=new(StringComparer.Ordinal);
     readonly HashSet<(int X, int Z)> _scannedCells = [];
+    readonly HashSet<(int X,int Z)> _completeCells=[];
+    readonly HashSet<(int X,int Z)> _playerCells=[];
+    readonly List<Vector3> _players=[];
+    readonly HashSet<string> _wanted=new(StringComparer.Ordinal);
+    readonly List<string> _leaving=[];
+    readonly Dictionary<string,Machine> _activeMachines=new(StringComparer.Ordinal);
+    readonly HashSet<string> _repairNeeded=new(StringComparer.Ordinal);
     bool _hinted;
     bool _saveReadBlocked;
     World? _world;
@@ -129,44 +130,53 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
         if(world.Tick<_next)return;
         _next=world.Tick+Math.Max(1,(long)(1/world.TickSeconds));
         Synchronize(world);
-        var players=new List<Vector3>(); var hot=world.Characters.Previous;
-        for(int i=0;i<hot.Length;i++) if(hot[i].Alive&&world.Characters.Cold(i) is { IsPlayer:true }) players.Add(hot[i].Position);
-        var wanted=new HashSet<string>(StringComparer.Ordinal);
-        _scannedCells.Clear();
-        if(settings.Enabled) foreach(var centre in players)
+        _players.Clear(); var hot=world.Characters.Previous;
+        for(int i=0;i<hot.Length;i++) if(hot[i].Alive&&world.Characters.Cold(i) is { IsPlayer:true }) _players.Add(hot[i].Position);
+        _wanted.Clear(); _scannedCells.Clear(); _playerCells.Clear();
+        if(settings.Enabled && settings.Density>0) foreach(var centre in _players)
         {
             int r=(int)MathF.Ceiling(settings.SpawnRadius/Cell);
             int cx=(int)MathF.Floor(centre.X/Cell),cz=(int)MathF.Floor(centre.Z/Cell);
-            for (int x = cx - r; x <= cx + r; x++)
-                for (int z = cz - r; z <= cz + r; z++)
-                    if (_scannedCells.Add((x, z))) Generate(world, x, z, false);
+            if(!_playerCells.Add((cx,cz)))continue;
+            for(int x=cx-r;x<=cx+r;x++)for(int z=cz-r;z<=cz+r;z++)
+                if(_scannedCells.Add((x,z))) Generate(world,x,z,false);
         }
-        var production = world.Systems.OfType<ProductionSystem>().FirstOrDefault();
-        foreach(var p in _plants.Values)
+        var production=world.Systems.OfType<ProductionSystem>().FirstOrDefault();
+        if(settings.Enabled && _players.Count>0 && production is not null)
         {
-            if(!settings.Enabled||!players.Any(a=>Vector2.DistanceSquared(new(a.X,a.Z),new(p.Position.X,p.Position.Z))<settings.SpawnRadius*(float)settings.SpawnRadius))continue;
-            wanted.Add(p.Id); Spawn(world, p, production);
+            float limit=settings.SpawnRadius*(float)settings.SpawnRadius;
+            // Preserve insertion order (native site/ground IDs), but do not allocate a capturing predicate for every known far-away plant.
+            foreach(var p in _plants.Values)
+            {
+                bool near=false;
+                for(int i=0;i<_players.Count;i++){float dx=_players[i].X-p.Position.X,dz=_players[i].Z-p.Position.Z;if(dx*dx+dz*dz<limit){near=true;break;}}
+                if(!near)continue;
+                _wanted.Add(p.Id);Spawn(world,p,production);
+            }
         }
-        foreach(string id in _active.Where(id=>!wanted.Contains(id)).ToArray()) Despawn(world,id);
-        if(!_hinted&&settings.Hint&&wanted.Count>0){const string hint = "Wild crops: search a plant to collect its harvest. Crops regrow after {1} days.";world.Post(Loc.Format(translate?.Invoke(hint) ?? hint, settings.RegrowDays));_hinted=true;}
+        _leaving.Clear();foreach(string id in _active)if(!_wanted.Contains(id))_leaving.Add(id);
+        foreach(string id in _leaving)Despawn(world,id);
+        if(!_hinted&&settings.Hint&&_wanted.Count>0){const string hint="Wild crops: search a plant to collect its harvest. Crops regrow after {1} days.";world.Post(Loc.Format(translate?.Invoke(hint)??hint,settings.RegrowDays));_hinted=true;}
     }
     void Generate(World world,int x,int z,bool forced)
     {
+        if(_completeCells.Contains((x,z)))return;
         ulong key=CellKey(x,z); ulong hash=Rng.Hash(world.Seed,key,(RngPurpose)0xEA173C21,0);
         if(!forced&&Rng.Float(hash)*100>=settings.Density)return;
         float cx=(x+.5f)*Cell,cz=(z+.5f)*Cell;
         string group=population.BiomeGroupAt(new(cx,cz)) is { } groupId?data.Find(groupId)?.Name??groupId:"plains";
         int crop=Species(group,hash);if(crop<0&&!forced)return;if(crop<0)crop=0;
-        int count=3+(int)((hash>>8)%5);
+        int count=3+(int)((hash>>8)%5),existing=0;
         for(int j=0;j<count;j++)
         {
-            string id=$"wildcrop:{x}:{z}:{j}";if(_plants.ContainsKey(id))continue;
+            string id=$"wildcrop:{x}:{z}:{j}";if(_plants.ContainsKey(id)){existing++;continue;}
             ulong q=Rng.Hash(world.Seed,key,(RngPurpose)0xEA173C21,(ulong)j+1);
             float px=cx+(Rng.Float(q)-.5f)*300,pz=cz+(Rng.Float(q^0x9E3779B97F4A7C15)-.5f)*300;
             float y=world.Walkability.TerrainHeight(px,pz);
             if(!forced&&!Suitable(world,px,y,pz))continue;
-            _plants.Add(id,new PlantState{Id=id,Crop=crop,Position=new(px,y,pz),Yaw=Rng.Float(q^12345)*MathF.Tau,Remaining=2+(int)((q>>16)%3)});
+            _plants.Add(id,new PlantState{Id=id,Crop=crop,Position=new(px,y,pz),Yaw=Rng.Float(q^12345)*MathF.Tau,Remaining=2+(int)((q>>16)%3)});existing++;
         }
+        if(existing==count)_completeCells.Add((x,z));
     }
     bool Suitable(World world,float x,float y,float z)
     {
@@ -179,41 +189,63 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
         if(world.Buildings.All.Any(b=>!b.Id.StartsWith("wildcrop:",StringComparison.Ordinal)&&Vector3.DistanceSquared(new(x,y,z),b.Position)<150*150))return false;
         return true;
     }
+    static int CropCount(Inventory inv,PlantState p)
+    { int count=0; string crop=Items[p.Crop]; foreach(var item in inv.Items)if(item.Record==crop)count+=item.Quantity; return count; }
+    bool Due(World world,PlantState p)=>p.HarvestedAt>=0&&world.GameHours-p.HarvestedAt>=settings.RegrowDays*24d;
+    void Refill(World world,PlantState p,Inventory inv)
+    {
+        p.Loose=1;p.HarvestedAt=-1;
+        // Natural growth tops up to three; do not erase extra crop units deposited by a player.
+        int missing=Math.Max(0,3-CropCount(inv,p));
+        if(missing>0&&_items.Create(Items[p.Crop],missing) is {} item)inv.Add(item);
+        p.Remaining=CropCount(inv,p);
+        if(!_loose.TryGetValue(p.Id,out int ground)||world.GroundItems.Find(ground) is null)PlaceLoose(world,p);
+    }
     public void Synchronize(World world)
     {
-        foreach(string id in _active.ToArray())
+        if(_saveReadBlocked)return;
+        foreach(string id in _active)
         {
             if(!_plants.TryGetValue(id,out var p))continue;
-            int remaining=world.Machines.Find(id)?.Storage?.Items.Where(i=>i.Record==Items[p.Crop]).Sum(i=>i.Quantity)??0;
+            // A missing/replaced registry machine is not a harvest. Spawn repairs it from the known plant state.
+            if(!_activeMachines.TryGetValue(id,out var old)||!ReferenceEquals(world.Machines.Find(id),old)||old.Storage is not {} inv){_repairNeeded.Add(id);continue;}
+            int remaining=CropCount(inv,p);
             int loose=_loose.TryGetValue(id,out int ground)&&world.GroundItems.Find(ground) is not null?1:0;
             if((remaining<p.Remaining||loose<p.Loose)&&p.HarvestedAt<0)p.HarvestedAt=world.GameHours;
             p.Remaining=remaining;p.Loose=loose;
-            if(p.HarvestedAt>=0&&world.GameHours-p.HarvestedAt>=settings.RegrowDays*24d)
-            {
-                p.Remaining=3;p.Loose=1;p.HarvestedAt=-1;
-                if(world.Machines.Find(id)?.Storage is {} inv)
-                {
-                    foreach(var i in inv.Items.Where(i=>i.Record==Items[p.Crop]).ToArray())inv.Remove(i);
-                    if(_items.Create(Items[p.Crop],p.Remaining) is {} item)inv.Add(item);
-                    p.Remaining=inv.Items.Where(i=>i.Record==Items[p.Crop]).Sum(i=>i.Quantity);
-                }
-                if(!_loose.TryGetValue(id,out ground)||world.GroundItems.Find(ground) is null)PlaceLoose(world,p);
-            }
+            if(Due(world,p))Refill(world,p,inv);
         }
     }
-    void Spawn(World world, PlantState p, ProductionSystem? production)
+    void Spawn(World world,PlantState p,ProductionSystem production)
     {
-        if(!_active.Add(p.Id))return;
-        var site=world.Buildings.Find(p.Id);
+        if(_active.Contains(p.Id)&&!_repairNeeded.Remove(p.Id))return;
+        var site=world.Buildings.Find(p.Id);string record=Buildings[p.Crop];
+        if(site is not null&&site.Record!=record)
+        {
+            // A legacy port's plant id is stable. Migrate only the exact corresponding old record, never another building.
+            if(site.Record!=$"{110+p.Crop}-WildCrops.mod")return;
+            if(world.Machines.Find(p.Id)?.Storage is {} old)
+            {
+                int count=CropCount(old,p);if(count<p.Remaining&&p.HarvestedAt<0)p.HarvestedAt=world.GameHours;
+                p.Remaining=count;
+                foreach(var foreign in old.Items.Where(i=>i.Record!=Items[p.Crop]).ToArray())world.GroundItems.Drop(foreign,p.Position,0);
+            }
+            RemoveMachine(world.Machines,p.Id);site.Record=record;site.Name=data.Find(record)?.Name??"Wild crop";world.Buildings.Touch();
+        }
         if(site is null)
         {
-            site=new BuildSite{Id=p.Id,Record=$"{110+p.Crop}-WildCrops.mod",Position=p.Position,Rotation=Quaternion.CreateFromAxisAngle(Vector3.UnitY,p.Yaw),Owner=-1,Materials=[],Complete=true,Progress=1,Target=1,Name=data.Find($"{110+p.Crop}-WildCrops.mod")?.Name??"Wild crop"};
+            site=new BuildSite{Id=p.Id,Record=record,Position=p.Position,Rotation=Quaternion.CreateFromAxisAngle(Vector3.UnitY,p.Yaw),Owner=-1,Materials=[],Complete=true,Progress=1,Target=1,Name=data.Find(record)?.Name??"Wild crop"};
             world.Buildings.Add(site);
         }
-        var machine=production?.Ensure(world, site);
-        if(machine?.Storage is {} inv) { if(inv.Items.Count==0&&p.Remaining>0&&_items.Create(Items[p.Crop],p.Remaining) is {} item)inv.Add(item); p.Remaining=inv.Items.Where(i=>i.Record==Items[p.Crop]).Sum(i=>i.Quantity); }
+        var machine=production.Ensure(world,site);if(machine?.Storage is not {} inv)return;
+        _active.Add(p.Id);_activeMachines[p.Id]=machine;
         var lying=world.GroundItems.All.FirstOrDefault(i=>i.Slot==p.Id);
-        if(lying is not null)_loose[p.Id]=lying.Id; else if(p.Loose>0)PlaceLoose(world,p);
+        if(lying is not null)_loose[p.Id]=lying.Id;
+        if(Due(world,p)){Refill(world,p,inv);return;}
+        if(CropCount(inv,p)==0&&p.Remaining>0&&_items.Create(Items[p.Crop],p.Remaining) is {} item)
+            if(!inv.Add(item)&&item.Quantity>0)world.GroundItems.Drop(item,p.Position,0);
+        p.Remaining=CropCount(inv,p);
+        if(lying is null&&p.Loose>0)PlaceLoose(world,p);
     }
     void PlaceLoose(World world,PlantState p)
     {
@@ -225,7 +257,7 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
         if(world.Machines.Find(id)?.Storage is {} inv && _plants.TryGetValue(id,out var p)) foreach(var item in inv.Items.Where(i=>i.Record!=Items[p.Crop]).ToArray()) world.GroundItems.Drop(item,p.Position,0);
         RemoveMachine(world.Machines, id);
         if(world.Buildings.Find(id) is {} site)world.Buildings.Remove(site);
-        _active.Remove(id);
+        _active.Remove(id);_activeMachines.Remove(id);_repairNeeded.Remove(id);
     }
     public void Write(Stream stream)
     {
@@ -243,12 +275,14 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
         var validated=new Dictionary<string,PlantState>(StringComparer.Ordinal);
         foreach(var p in state.Plants)
         {
-            if(p is null||p.Crop is <0 or >5||!float.IsFinite(p.Position.X)||!float.IsFinite(p.Position.Y)||!float.IsFinite(p.Position.Z)||!float.IsFinite(p.Yaw)||!double.IsFinite(p.HarvestedAt)||p.Remaining<0||p.Remaining>20||p.Loose is <0 or >1||p.Id is null||!p.Id.StartsWith("wildcrop:",StringComparison.Ordinal)||!validated.TryAdd(p.Id,p))throw new InvalidDataException("Invalid or duplicate plant state");
+            if(p is null||p.Crop is <0 or >5||!float.IsFinite(p.Position.X)||!float.IsFinite(p.Position.Y)||!float.IsFinite(p.Position.Z)||!float.IsFinite(p.Yaw)||!double.IsFinite(p.HarvestedAt)||p.Remaining<0||p.Remaining>MaxSavedCrop(p.Crop)||p.Loose is <0 or >1||p.Id is null||!p.Id.StartsWith("wildcrop:",StringComparison.Ordinal)||!validated.TryAdd(p.Id,p))throw new InvalidDataException("Invalid or duplicate plant state");
         }
         // Validate every entry before replacing the current in-memory state.
         _plants.Clear(); foreach(var (id,plant) in validated)_plants.Add(id,plant);
-        _active.Clear();_loose.Clear();_hinted=state.Hinted;_next=0;_saveReadBlocked=false;
+        _active.Clear();_activeMachines.Clear();_repairNeeded.Clear();_loose.Clear();_completeCells.Clear();_hinted=state.Hinted;_next=0;_saveReadBlocked=false;
     }
+    // A native 10x10 grid has at most 100 stacks; allow legitimate modded stack sizes with a hard safety ceiling.
+    int MaxSavedCrop(int crop)=>(int)Math.Min(100000L,100L*Math.Max(1,_items.Info(Items[crop])?.StackLimit??1));
     static readonly JsonSerializerOptions Options=new(){IncludeFields=true};
     public sealed class State{public bool Hinted{get;set;}public List<PlantState> Plants{get;set;}=[];}
     public void Hash(ref StateHasher h)

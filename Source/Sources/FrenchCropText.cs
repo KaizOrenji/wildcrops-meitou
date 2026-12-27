@@ -7,12 +7,12 @@ sealed class FrenchCropText : IUiExtension
 {
     static readonly Dictionary<string, string> Names = new(StringComparer.Ordinal)
     {
-        ["110-WildCrops.mod"] = "Plant sauvage de légumes verts",
-        ["111-WildCrops.mod"] = "Plant sauvage de cactus",
-        ["112-WildCrops.mod"] = "Plant sauvage de riz des marais",
-        ["113-WildCrops.mod"] = "Plant sauvage de blé",
-        ["114-WildCrops.mod"] = "Plant sauvage de chanvre",
-        ["115-WildCrops.mod"] = "Plant sauvage de coton",
+        ["dot_wildcrop_greenfruit"] = "Plant sauvage de légumes verts",
+        ["dot_wildcrop_cactus"] = "Plant sauvage de cactus",
+        ["dot_wildcrop_rice"] = "Plant sauvage de riz des marais",
+        ["dot_wildcrop_wheat"] = "Plant sauvage de blé",
+        ["dot_wildcrop_hemp"] = "Plant sauvage de chanvre",
+        ["dot_wildcrop_cotton"] = "Plant sauvage de coton",
     };
 
     public string Id => "wild-crops-french";
