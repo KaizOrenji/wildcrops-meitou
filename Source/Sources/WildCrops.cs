@@ -21,6 +21,15 @@ public sealed class WildCrops : IMod
 {
     public void Initialize(ModContext context)
     {
+        // FCS dependencies may be omitted or altered by the editor; fail closed before mutating data or registering systems.
+        for (int i=0;i<WildSystem.Items.Length;i++)
+        {
+            string plant=$"{110+i}-WildCrops.mod";
+            if(context.Data.Find(plant) is not { Type: FcsRecordType.Building })
+                throw new InvalidDataException($"Original WildCrops.mod is required and must be loaded first; missing building {plant}.");
+            if(context.Data.Find(WildSystem.Items[i]) is not { Type: FcsRecordType.Item })
+                throw new InvalidDataException($"Wild Crops requires the original crop item {WildSystem.Items[i]}.");
+        }
         // The original wheat container is 6x4 while vanilla wheat needs 5x5. Expand only this record in memory; no original data is shipped.
         if (context.Data.Find("113-WildCrops.mod") is { Type: FcsRecordType.Building } wheat)
         {
@@ -88,11 +97,13 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
     readonly HashSet<string> _active=new(StringComparer.Ordinal);
     readonly HashSet<(int X, int Z)> _scannedCells = [];
     bool _hinted;
+    bool _saveReadBlocked;
     World? _world;
     long _next;
     public IReadOnlyDictionary<string,PlantState> Plants=>_plants;
     public void Inputs(World world,IReadOnlyList<SimCommand> commands)
     {
+        if(_saveReadBlocked)return;
         _world=world;
         foreach(var c in commands.OfType<ForceThicket>()) Generate(world,(int)MathF.Floor(c.At.X/Cell),(int)MathF.Floor(c.At.Z/Cell),true);
     }
@@ -113,6 +124,7 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
     }
     public void Schedule(World world)
     {
+        if(_saveReadBlocked)return;
         _world=world;
         if(world.Tick<_next)return;
         _next=world.Tick+Math.Max(1,(long)(1/world.TickSeconds));
@@ -217,24 +229,31 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
     }
     public void Write(Stream stream)
     {
+        // ModHost preserves the whole prior MTMD file when this system declines to write.
+        if(_saveReadBlocked)throw new InvalidDataException("Wild Crops save is read-only after an invalid restore; original mod data retained.");
         if(_world is {} w)Synchronize(w);
         JsonSerializer.Serialize(stream,new State{Hinted=_hinted,Plants=_plants.Values.OrderBy(p=>p.Id,StringComparer.Ordinal).ToList()},Options);
     }
     public void Read(Stream stream)
     {
+        // Fail closed until every saved entry has been validated and committed.
+        _saveReadBlocked=true;
         var state=JsonSerializer.Deserialize<State>(stream,Options)??throw new InvalidDataException("Wild Crops state missing");
-        if(state.Plants.Count>200000)throw new InvalidDataException("Wild Crops state too large");
-        _plants.Clear();_active.Clear();_loose.Clear();_hinted=state.Hinted;_next=0;
+        if(state.Plants is null || state.Plants.Count>200000)throw new InvalidDataException("Wild Crops state invalid or too large");
+        var validated=new Dictionary<string,PlantState>(StringComparer.Ordinal);
         foreach(var p in state.Plants)
         {
-            if(p.Crop is <0 or >5||!float.IsFinite(p.Position.X)||!float.IsFinite(p.Position.Y)||!float.IsFinite(p.Position.Z)||!double.IsFinite(p.HarvestedAt)||p.Remaining<0||p.Remaining>20||p.Loose is <0 or >1||!p.Id.StartsWith("wildcrop:",StringComparison.Ordinal))throw new InvalidDataException("Invalid plant state");
-            _plants.Add(p.Id,p);
+            if(p is null||p.Crop is <0 or >5||!float.IsFinite(p.Position.X)||!float.IsFinite(p.Position.Y)||!float.IsFinite(p.Position.Z)||!float.IsFinite(p.Yaw)||!double.IsFinite(p.HarvestedAt)||p.Remaining<0||p.Remaining>20||p.Loose is <0 or >1||p.Id is null||!p.Id.StartsWith("wildcrop:",StringComparison.Ordinal)||!validated.TryAdd(p.Id,p))throw new InvalidDataException("Invalid or duplicate plant state");
         }
+        // Validate every entry before replacing the current in-memory state.
+        _plants.Clear(); foreach(var (id,plant) in validated)_plants.Add(id,plant);
+        _active.Clear();_loose.Clear();_hinted=state.Hinted;_next=0;_saveReadBlocked=false;
     }
     static readonly JsonSerializerOptions Options=new(){IncludeFields=true};
     public sealed class State{public bool Hinted{get;set;}public List<PlantState> Plants{get;set;}=[];}
     public void Hash(ref StateHasher h)
     {
+        h.Add(_saveReadBlocked);
         foreach(var p in _plants.Values.OrderBy(p=>p.Id,StringComparer.Ordinal)){h.Add(Rng.StableHash(p.Id));h.Add(p.Crop);h.Add(p.Position);h.Add(p.Remaining);h.Add(p.Loose);h.Add(BitConverter.DoubleToInt64Bits(p.HarvestedAt));}
     }
 }

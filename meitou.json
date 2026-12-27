@@ -1,7 +1,7 @@
 {
   "id": "local.wildcrops.meitou",
   "apiVersion": 2,
-  "version": "0.2.3",
+  "version": "0.2.5",
   "gameVersion": "=0.53.0",
   "assemblies": [
     "WildCrops.Meitou.dll"
