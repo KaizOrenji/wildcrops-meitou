@@ -191,6 +191,10 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
     }
     static int CropCount(Inventory inv,PlantState p)
     { int count=0; string crop=Items[p.Crop]; foreach(var item in inv.Items)if(item.Record==crop)count+=item.Quantity; return count; }
+    // The engine can Claim an item into another slot/owner while keeping its native ID.
+    // Never count, rebind or remove a loose crop no longer owned by this plant.
+    static bool IsOwnedLoose(GroundItem item,PlantState p)=>item.Slot==p.Id && item.OwnedBy==-1 && item.Camp is null && item.Item.Record==Items[p.Crop];
+    GroundItem? FindOwnedLoose(World world,PlantState p)=>_loose.TryGetValue(p.Id,out int ground) && world.GroundItems.Find(ground) is {} item && IsOwnedLoose(item,p)?item:null;
     bool Due(World world,PlantState p)=>p.HarvestedAt>=0&&world.GameHours-p.HarvestedAt>=settings.RegrowDays*24d;
     void Refill(World world,PlantState p,Inventory inv)
     {
@@ -199,7 +203,7 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
         int missing=Math.Max(0,3-CropCount(inv,p));
         if(missing>0&&_items.Create(Items[p.Crop],missing) is {} item)inv.Add(item);
         p.Remaining=CropCount(inv,p);
-        if(!_loose.TryGetValue(p.Id,out int ground)||world.GroundItems.Find(ground) is null)PlaceLoose(world,p);
+        if(FindOwnedLoose(world,p) is null)PlaceLoose(world,p);
     }
     public void Synchronize(World world)
     {
@@ -210,7 +214,7 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
             // A missing/replaced registry machine is not a harvest. Spawn repairs it from the known plant state.
             if(!_activeMachines.TryGetValue(id,out var old)||!ReferenceEquals(world.Machines.Find(id),old)||old.Storage is not {} inv){_repairNeeded.Add(id);continue;}
             int remaining=CropCount(inv,p);
-            int loose=_loose.TryGetValue(id,out int ground)&&world.GroundItems.Find(ground) is not null?1:0;
+            int loose=FindOwnedLoose(world,p) is not null?1:0;
             if((remaining<p.Remaining||loose<p.Loose)&&p.HarvestedAt<0)p.HarvestedAt=world.GameHours;
             p.Remaining=remaining;p.Loose=loose;
             if(Due(world,p))Refill(world,p,inv);
@@ -239,7 +243,7 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
         }
         var machine=production.Ensure(world,site);if(machine?.Storage is not {} inv)return;
         _active.Add(p.Id);_activeMachines[p.Id]=machine;
-        var lying=world.GroundItems.All.FirstOrDefault(i=>i.Slot==p.Id);
+        var lying=world.GroundItems.All.FirstOrDefault(i=>IsOwnedLoose(i,p));
         if(lying is not null)_loose[p.Id]=lying.Id;
         if(Due(world,p)){Refill(world,p,inv);return;}
         if(CropCount(inv,p)==0&&p.Remaining>0&&_items.Create(Items[p.Crop],p.Remaining) is {} item)
@@ -253,7 +257,8 @@ public sealed class WildSystem(GameDatabase data, PopulationData population, Wil
     }
     void Despawn(World world,string id)
     {
-        if(_loose.Remove(id,out int ground))world.GroundItems.Take(ground);
+        if(_plants.TryGetValue(id,out var owner) && FindOwnedLoose(world,owner) is {} owned)world.GroundItems.Take(owned.Id);
+        _loose.Remove(id);
         if(world.Machines.Find(id)?.Storage is {} inv && _plants.TryGetValue(id,out var p)) foreach(var item in inv.Items.Where(i=>i.Record!=Items[p.Crop]).ToArray()) world.GroundItems.Drop(item,p.Position,0);
         RemoveMachine(world.Machines, id);
         if(world.Buildings.Find(id) is {} site)world.Buildings.Remove(site);
