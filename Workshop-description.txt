@@ -5,6 +5,8 @@ Independent MeitouClient implementation inspired by KENSHI: WILD CROPS by MENTAL
 
 Discover harvestable wild plants of six crops according to the biome. Plants regrow across game days and persist via the mod save data. This standalone edition uses independently created native plant records, built-in Kenshi crop items and existing vanilla crop meshes. It does not distribute or require the original mod's records, art or native DLL.
 
-Requires Kenshi + MeitouClient 0.53.0 only. Do not activate the original native edition alongside this independent implementation. Version 0.3.0: independent plant records with vanilla mesh references, safer old-plant migration, immediate regrowth on return, preserved deposited crop stock, native save corruption protection and reduced scanning allocations. 115/115 official Meitou CPU fixture checks in each of English and French; 3 incomplete-data checks and 43 actual sidecar/geometry checks. Unofficial AI-assisted beta. Full game session and graphics validation pending. Back up older saves before switching; the sidecar format is unchanged but the native plant record IDs are new.
+Requires Kenshi + MeitouClient 0.27.0 only. Do not activate the original native edition alongside this independent implementation. Version 0.3.0: independent plant records with vanilla mesh references, safer old-plant migration, immediate regrowth on return, preserved deposited crop stock, native save corruption protection and reduced scanning allocations. 115/115 official Meitou CPU fixture checks in each of English and French; 3 incomplete-data checks and 43 actual sidecar/geometry checks. Unofficial AI-assisted beta. Full game session and graphics validation pending. Back up older saves before switching; the sidecar format is unchanged but the native plant record IDs are new.
 
 Source code: [url=https://github.com/KaizOrenji/wildcrops-meitou]GitHub[/url]
+
+Local version-specific verification candidate only; not a new Workshop release.

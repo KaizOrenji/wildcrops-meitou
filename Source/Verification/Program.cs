@@ -282,7 +282,7 @@ static class Checks
             Check(meshes.Count==1&&meshes[0].Source.StringId==Buildings[i]+"_visual"&&meshes[0].Material is not null,"Native building layout resolves one vanilla crop mesh and material for "+Buildings[i]);
             string mesh=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(vanilla)!,meshes[0].MeshPath));
             Check(File.Exists(mesh)&&mesh.StartsWith(vanilla+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase),"Geometry points to an existing installed vanilla asset, not a workshop file");
-            using var ogre=Meitou.Data.Ogre.OgreMeshReader.Read(File.ReadAllBytes(mesh));
+            var ogre=Meitou.Data.Ogre.OgreMeshReader.Read(File.ReadAllBytes(mesh));
             Check(ogre.SubMeshes.Count>0,"Official OGRE decoder reads vanilla mesh "+Path.GetFileName(mesh));
             Check(Meitou.Data.Gameplay.Construction.MachineData.From(data,building) is {HasInventory:true,StorageWidth:10,StorageHeight:10},"Native storage data resolves for "+Buildings[i]);
         }
@@ -294,7 +294,7 @@ static class Checks
         {
             var db=new GameDatabase();var records=new FcsFile();records.Records.AddRange(own.Records.Where(x=>x.StringId!=missing));db.Apply(records,"WildCrops-Meitou.mod");
             foreach(var fileName in new[]{"gamedata.base","rebirth.mod"}){var vanillaFile=FcsReader.ReadFile(Path.Combine(vanilla,fileName));var items=new FcsFile();items.Records.AddRange(vanillaFile.Records.Where(x=>Items.Contains(x.StringId)&&x.StringId!=missing));db.Apply(items,fileName);}
-            var pop=new PopulationData{Db=db,Sites=[],Factions=[]};var host=ModHost.Load(new ModHostOptions([new ModInfo("WildCrops-Meitou",path,ModSource.Local)],db,pop,()=>null,GameVersion:new CodeModVersion(0,53,0)));
+            var pop=new PopulationData{Db=db,Sites=[],Factions=[]};var host=ModHost.Load(new ModHostOptions([new ModInfo("WildCrops-Meitou",path,ModSource.Local)],db,pop,()=>null,GameVersion:new CodeModVersion(0,27,0)));
             Check(host.Mods.Count==0&&host.Notices.Any(n=>n.Contains(missing,StringComparison.Ordinal)),"Missing standalone or vanilla record "+missing+" is rejected before systems register");
         }
         Console.WriteLine($"{Cases} dependency checks passed");
